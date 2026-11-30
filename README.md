@@ -147,22 +147,27 @@ curl -X POST http://localhost:8000/incidents/analyze \
   -d @examples/sample_request.json
 ```
 
-The response looks like this. This is an illustrative example: the exact wording will vary from run to run.
+Real output from a run on the sample request above (`claude-opus-5-5`, 3 agent steps, about 18 seconds). The wording varies from run to run.
 
 ```json
 {
-  "root_cause": "The HikariPool connection pool (30 connections) is exhausted: a slow unindexed query on transactions.merchant_id holds connections for ~28s, so new payment requests wait 30s for a connection and fail with 500.",
+  "root_cause": "The HikariPool-1 database connection pool (max 30) ran out of connections during peak traffic. The most likely cause is a slow query, 'SELECT * FROM transactions WHERE merchant_id = $1 ORDER BY created_at' (27.8s), holding connections for almost the whole 30s connection timeout. With that, the 30 connections were all busy and 142 requests were left waiting, so POST /pay requests timed out and returned 500s. The slow query looks like a missing or unusable index on transactions(merchant_id, created_at), possibly made worse by 'SELECT *' and no LIMIT, but these 7 log lines can't confirm that. We need EXPLAIN and the query plan to check. They also can't rule out a contributing connection leak or a pool that is simply too small for peak load.",
   "evidence": [
-    "WARN HikariPool-1 - Pool stats (total=30, active=30, idle=0, waiting=142)",
-    "WARN slow query 27811ms: SELECT * FROM transactions WHERE merchant_id = $1 ORDER BY created_at",
-    "ERROR HikariPool-1 - Connection is not available, request timed out after 30000ms (2 occurrences)",
-    "Matches past incidents INC-001 (pool exhausted by slow query) and INC-015 (missing index)"
+    "2026-11-30T14:02:11Z INFO payments-api request POST /pay 200 112ms: the service was healthy at 112ms before saturation.",
+    "2026-11-30T14:09:47Z WARN HikariPool-1 - Pool stats (total=30, active=30, idle=0, waiting=142): the pool was fully in use with a large backlog of waiting requests.",
+    "2026-11-30T14:09:52Z and 14:10:03Z ERROR HikariPool-1 - Connection is not available, request timed out after 30000ms/30001ms: requests timed out waiting for a connection.",
+    "2026-11-30T14:09:52Z / 14:10:03Z ERROR payments-api request POST /pay 500 30004ms / 30002ms: the 500s match the 30s pool timeout.",
+    "2026-11-30T14:09:58Z WARN slow query 27811ms: SELECT * FROM transactions WHERE merchant_id = $1 ORDER BY created_at: a single query held a connection for about 28s.",
+    "analyze_logs detected the connection_pool (3), timeout (2), http_5xx (2) and slow_query (1) signals.",
+    "Failures started about 8 minutes after the last healthy request, which fits gradual saturation under peak load rather than a sudden deploy break."
   ],
   "fix_steps": [
-    "Mitigate now: temporarily raise the pool size if the database has spare connections",
-    "Run EXPLAIN ANALYZE on the transactions query and create an index on (merchant_id, created_at) CONCURRENTLY",
-    "Confirm pool 'waiting' drops to 0 and /pay latency returns to normal",
-    "Add alerts on pool waiting count and slow queries"
+    "Immediate: confirm the pool is saturated in metrics, then find the long-running transactions queries in the DB (e.g. pg_stat_activity) and cancel them to free connections.",
+    "Immediate: if the database has spare connection capacity (check max_connections across all payments-api instances), temporarily raise the HikariPool maximumPoolSize, e.g. 30 to 50. Also set a statement timeout well below 30s on this query so one slow query can't hold a connection that long.",
+    "Run EXPLAIN ANALYZE on 'SELECT * FROM transactions WHERE merchant_id = $1 ORDER BY created_at'. If it shows a sequential scan or sort, add an index concurrently: CREATE INDEX CONCURRENTLY ON transactions (merchant_id, created_at). Then confirm the new plan uses it.",
+    "Fix the query: select only the columns you need and add a LIMIT or pagination. If it's a reporting or history query, move it off the /pay path or to a read replica.",
+    "Check for connection leaks on error and timeout paths (sessions or transactions not closed). Turn on Hikari leakDetectionThreshold. Restart instances only after the fix is deployed.",
+    "Prevent a repeat: alert on pool waiting > 10 and on slow queries over a few seconds, and load-test pool size against peak traffic."
   ],
   "similar_incidents": ["INC-001", "INC-015"]
 }
@@ -189,8 +194,8 @@ A 3-minute demo script:
 4. **Show the agent working.** In the server terminal, show the log lines:
    ```
    Agent step 1: stop_reason=tool_use
-   Tool call: analyze_logs {'keywords': [...]}
-   Tool call: search_similar_incidents {'query': '...', 'top_k': 3}
+   Tool call: analyze_logs {'keywords': ['slow query', 'HikariPool', 'merchant_id']}
+   Tool call: search_similar_incidents {'query': 'HikariPool connection is not available timed out, pool exhausted ...', 'top_k': 3}
    Agent step 2: stop_reason=tool_use
    Tool call: suggest_runbook {'category': 'db_connection_pool_exhaustion'}
    Agent step 3: stop_reason=end_turn
