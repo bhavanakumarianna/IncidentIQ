@@ -1,0 +1,285 @@
+{
+  "_about": "Sample dataset of 20 resolved past incidents. At startup each incident is embedded and stored in a FAISS index so the agent's search_similar_incidents tool can find the closest matches to a new incident (this is the RAG part). 'category' must match a key in runbooks.json.",
+  "incidents": [
+    {
+      "id": "INC-001",
+      "title": "Checkout API returning 500s: database connection pool exhausted",
+      "service": "checkout-api",
+      "category": "db_connection_pool_exhaustion",
+      "summary": "Spike in 500 errors during a flash sale. All requests waited for a database connection and timed out.",
+      "log_excerpt": "ERROR HikariPool-1 - Connection is not available, request timed out after 30000ms\nWARN  HikariPool-1 - Pool stats (total=20, active=20, idle=0, waiting=184)",
+      "root_cause": "Connection pool max size of 20 was too small for flash-sale traffic, and a slow report query held connections for 25+ seconds.",
+      "fix_steps": [
+        "Raised pool max size from 20 to 50 after confirming the database could accept more connections",
+        "Moved the slow report query to a read replica",
+        "Added an alert on pool 'waiting' count above 10"
+      ]
+    },
+    {
+      "id": "INC-002",
+      "title": "Orders service hangs: connections leaked after exception path",
+      "service": "orders-service",
+      "category": "db_connection_pool_exhaustion",
+      "summary": "Orders service slowly stopped responding over 3 hours. Restarting fixed it temporarily.",
+      "log_excerpt": "WARN  sqlalchemy.pool - QueuePool limit of size 10 overflow 5 reached, connection timed out, timeout 30\nERROR orders.api - TimeoutError: QueuePool limit reached",
+      "root_cause": "A new code path returned early on a validation error without closing its database session, leaking one connection per failed request.",
+      "fix_steps": [
+        "Wrapped database sessions in a context manager so they always close",
+        "Deployed the fix and restarted pods to release leaked connections",
+        "Added a test that fails if a session is left open"
+      ]
+    },
+    {
+      "id": "INC-003",
+      "title": "Image resizer pods OOMKilled repeatedly",
+      "service": "image-resizer",
+      "category": "memory_leak_oom",
+      "summary": "Pods restarted every ~40 minutes with exit code 137. Memory graph showed a steady climb.",
+      "log_excerpt": "Last State: Terminated Reason: OOMKilled Exit Code: 137\nWARN  resizer - heap usage 1.9GiB of 2GiB limit",
+      "root_cause": "An in-process LRU cache had no size limit, so every resized image stayed in memory until the pod was killed.",
+      "fix_steps": [
+        "Set a maximum size on the in-process image cache",
+        "Rolled out the fix and watched memory flatten",
+        "Added an alert at 80% of the memory limit"
+      ]
+    },
+    {
+      "id": "INC-004",
+      "title": "Java search service crashing with OutOfMemoryError",
+      "service": "search-service",
+      "category": "memory_leak_oom",
+      "summary": "Search service JVM crashed several times after a dependency upgrade.",
+      "log_excerpt": "ERROR java.lang.OutOfMemoryError: Java heap space\n\tat java.util.Arrays.copyOf(Arrays.java:3236)\nWARN  GC overhead limit exceeded",
+      "root_cause": "The upgraded client library registered a listener on every request and never removed it, growing the heap until it ran out.",
+      "fix_steps": [
+        "Rolled back the client library upgrade",
+        "Captured a heap dump to confirm the leaking listener objects",
+        "Pinned the library version until the upstream fix shipped"
+      ]
+    },
+    {
+      "id": "INC-005",
+      "title": "Postgres primary stopped accepting writes: disk full",
+      "service": "postgres-primary",
+      "category": "disk_full",
+      "summary": "All writes failed across services. Reads still worked.",
+      "log_excerpt": "PANIC: could not write to file \"pg_wal/xlogtemp.1234\": No space left on device\nERROR: could not extend file: No space left on device",
+      "root_cause": "A stuck replication slot prevented old WAL files from being removed, filling the data disk.",
+      "fix_steps": [
+        "Dropped the unused replication slot so Postgres could recycle WAL files",
+        "Expanded the volume to give headroom",
+        "Added an alert on replication slot lag and disk usage above 80%"
+      ]
+    },
+    {
+      "id": "INC-006",
+      "title": "Log shipper node out of disk space",
+      "service": "log-shipper",
+      "category": "disk_full",
+      "summary": "Application on node-7 failed to write temp files; logs stopped arriving in the central system.",
+      "log_excerpt": "ERROR write /var/log/app/app.log: no space left on device\nWARN  disk usage /var/log at 100%",
+      "root_cause": "Log rotation was misconfigured after an OS image change, so application logs were never compressed or deleted.",
+      "fix_steps": [
+        "Deleted old uncompressed logs to free space",
+        "Fixed the logrotate config in the base OS image",
+        "Added a disk usage alert per node"
+      ]
+    },
+    {
+      "id": "INC-007",
+      "title": "Mobile clients failing: TLS certificate expired on api gateway",
+      "service": "api-gateway",
+      "category": "tls_cert_expired",
+      "summary": "All mobile and web clients failed to connect starting exactly at midnight UTC.",
+      "log_excerpt": "ERROR SSL routines:ssl3_read_bytes:sslv3 alert certificate expired\nWARN  x509: certificate has expired or is not yet valid",
+      "root_cause": "The gateway's TLS certificate expired because the auto-renew job had been failing silently for 30 days.",
+      "fix_steps": [
+        "Manually renewed and deployed the certificate",
+        "Fixed the auto-renew job's DNS validation permissions",
+        "Added an alert when any certificate expires in less than 14 days"
+      ]
+    },
+    {
+      "id": "INC-008",
+      "title": "Payment provider calls failing with certificate verify errors",
+      "service": "payments-service",
+      "category": "tls_cert_expired",
+      "summary": "Outbound calls to the payment provider failed after a container base image update.",
+      "log_excerpt": "ERROR ssl.SSLCertVerificationError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired",
+      "root_cause": "The new base image shipped an outdated CA bundle containing an expired intermediate certificate.",
+      "fix_steps": [
+        "Updated the CA certificates package in the base image",
+        "Rebuilt and redeployed the payments service",
+        "Added a startup check that makes a test TLS call to the provider"
+      ]
+    },
+    {
+      "id": "INC-009",
+      "title": "Services unable to resolve internal hostnames",
+      "service": "inventory-service",
+      "category": "dns_resolution_failure",
+      "summary": "Intermittent failures calling other internal services; errors mention host lookup.",
+      "log_excerpt": "ERROR dial tcp: lookup pricing.internal.svc on 10.0.0.10:53: no such host\nWARN  getaddrinfo EAI_AGAIN pricing.internal.svc",
+      "root_cause": "CoreDNS pods were CPU throttled after a traffic increase, causing DNS lookups to time out.",
+      "fix_steps": [
+        "Scaled CoreDNS replicas from 2 to 6",
+        "Raised CoreDNS CPU limits",
+        "Enabled NodeLocal DNS cache to reduce load"
+      ]
+    },
+    {
+      "id": "INC-010",
+      "title": "Email worker cannot reach SMTP relay after network change",
+      "service": "email-worker",
+      "category": "dns_resolution_failure",
+      "summary": "Emails stopped sending after a VPC DNS change.",
+      "log_excerpt": "ERROR socket.gaierror: [Errno -2] Name or service not known: smtp-relay.corp.local",
+      "root_cause": "A VPC DNS change removed the private hosted zone association, so the relay hostname no longer resolved.",
+      "fix_steps": [
+        "Re-associated the private hosted zone with the VPC",
+        "Flushed DNS caches on the worker nodes",
+        "Added the zone association to infrastructure-as-code"
+      ]
+    },
+    {
+      "id": "INC-011",
+      "title": "User service crash loop after deploy: missing environment variable",
+      "service": "user-service",
+      "category": "bad_deploy_config",
+      "summary": "New version entered CrashLoopBackOff right after deploy.",
+      "log_excerpt": "ERROR KeyError: 'REDIS_URL'\nWARN  Back-off restarting failed container user-service",
+      "root_cause": "The new release required a REDIS_URL environment variable that was added to staging config but not production.",
+      "fix_steps": [
+        "Rolled back to the previous release",
+        "Added REDIS_URL to the production config",
+        "Added a config validation step to the deploy pipeline"
+      ]
+    },
+    {
+      "id": "INC-012",
+      "title": "Feature flag service pointing at wrong endpoint after config change",
+      "service": "feature-flags",
+      "category": "bad_deploy_config",
+      "summary": "All feature flags fell back to defaults after a config push.",
+      "log_excerpt": "ERROR failed to fetch flags from http://flags-staging.internal: connection refused\nWARN  using default flag values",
+      "root_cause": "A config change copied from staging set the flag endpoint to the staging URL in production.",
+      "fix_steps": [
+        "Reverted the config change",
+        "Separated staging and production config files",
+        "Required review for production config changes"
+      ]
+    },
+    {
+      "id": "INC-013",
+      "title": "Shipping quotes failing: carrier API rate limit (429)",
+      "service": "shipping-service",
+      "category": "upstream_rate_limit",
+      "summary": "Checkout could not show shipping prices during peak hours.",
+      "log_excerpt": "ERROR carrier-api responded 429 Too Many Requests, Retry-After: 60\nWARN  retrying request attempt=5",
+      "root_cause": "Aggressive retries without backoff multiplied traffic to the carrier API and exceeded its rate limit.",
+      "fix_steps": [
+        "Added exponential backoff with jitter and honored Retry-After",
+        "Cached shipping quotes for 5 minutes",
+        "Requested a higher rate limit from the carrier"
+      ]
+    },
+    {
+      "id": "INC-014",
+      "title": "Geocoding requests throttled by third-party provider",
+      "service": "geo-service",
+      "category": "upstream_rate_limit",
+      "summary": "Address validation failed for a subset of users.",
+      "log_excerpt": "ERROR geocode provider error: HTTP 429 quota exceeded for project\nWARN  circuit breaker OPEN for geocode-provider",
+      "root_cause": "A batch backfill job shared the same API key as live traffic and consumed the daily quota.",
+      "fix_steps": [
+        "Paused the backfill job",
+        "Gave the batch job its own API key and quota",
+        "Added quota usage monitoring"
+      ]
+    },
+    {
+      "id": "INC-015",
+      "title": "Database CPU at 100%: slow query missing index",
+      "service": "catalog-service",
+      "category": "slow_query_missing_index",
+      "summary": "Product pages slowed to 8 seconds; database CPU pinned.",
+      "log_excerpt": "WARN  duration: 7843.221 ms statement: SELECT * FROM products WHERE vendor_id = $1 ORDER BY updated_at\nERROR statement timeout",
+      "root_cause": "A new query filtered on vendor_id, which had no index, causing full table scans on a 40M row table.",
+      "fix_steps": [
+        "Created an index on (vendor_id, updated_at) concurrently",
+        "Confirmed with EXPLAIN that the index is used",
+        "Added slow query logging alerts"
+      ]
+    },
+    {
+      "id": "INC-016",
+      "title": "Reporting dashboard timeouts after ORM change",
+      "service": "reporting-api",
+      "category": "slow_query_missing_index",
+      "summary": "Dashboard requests timed out after a release that changed how filters were applied.",
+      "log_excerpt": "WARN  slow query 12034ms: SELECT ... FROM events WHERE lower(email) = $1\nERROR canceling statement due to statement timeout",
+      "root_cause": "The ORM change wrapped the email column in lower(), so the existing email index could no longer be used.",
+      "fix_steps": [
+        "Added a functional index on lower(email)",
+        "Load-tested the dashboard queries",
+        "Added EXPLAIN checks for critical queries in CI"
+      ]
+    },
+    {
+      "id": "INC-017",
+      "title": "Notification delays: Kafka consumer lag growing",
+      "service": "notification-consumer",
+      "category": "kafka_consumer_lag",
+      "summary": "Push notifications delayed by up to 45 minutes.",
+      "log_excerpt": "WARN  consumer group notif-group lag=1,240,332 on topic notifications\nWARN  Rebalance triggered: member left group (max.poll.interval.ms exceeded)",
+      "root_cause": "Message processing got slower after adding an external call, exceeding max.poll.interval.ms and causing constant rebalances.",
+      "fix_steps": [
+        "Reduced max.poll.records so each batch finishes in time",
+        "Moved the external call to an async worker",
+        "Added a consumer lag alert"
+      ]
+    },
+    {
+      "id": "INC-018",
+      "title": "Analytics events piling up: consumer stuck on poison message",
+      "service": "analytics-consumer",
+      "category": "kafka_consumer_lag",
+      "summary": "Analytics events stopped being processed on one partition.",
+      "log_excerpt": "ERROR failed to deserialize record at offset 88123 partition 3: invalid JSON\nWARN  lag increasing on partition 3",
+      "root_cause": "A malformed message caused the consumer to crash and retry the same offset forever.",
+      "fix_steps": [
+        "Skipped the bad offset and sent the message to a dead-letter topic",
+        "Added a dead-letter queue for deserialization errors",
+        "Added schema validation at the producer"
+      ]
+    },
+    {
+      "id": "INC-019",
+      "title": "Cache stampede after Redis flush overloaded database",
+      "service": "session-service",
+      "category": "cache_stampede",
+      "summary": "Database overloaded minutes after a Redis maintenance restart.",
+      "log_excerpt": "WARN  redis cache miss rate 98%\nERROR db connection timeout while rebuilding cache key session:*",
+      "root_cause": "After Redis restarted empty, all instances rebuilt the same cache keys at once and overloaded the database.",
+      "fix_steps": [
+        "Added request coalescing so only one caller rebuilds a key",
+        "Added jitter to cache TTLs",
+        "Pre-warmed the cache before future Redis maintenance"
+      ]
+    },
+    {
+      "id": "INC-020",
+      "title": "Redis evicting keys under memory pressure",
+      "service": "product-cache",
+      "category": "cache_stampede",
+      "summary": "Cache hit rate dropped and latency increased across product pages.",
+      "log_excerpt": "WARN  redis evicted_keys=482910 used_memory=99%\nWARN  maxmemory reached, evicting keys with allkeys-lru",
+      "root_cause": "Redis maxmemory was reached after large keys were added without TTLs, so useful keys were evicted.",
+      "fix_steps": [
+        "Added TTLs to the large keys",
+        "Increased Redis memory",
+        "Added alerts on evicted_keys and memory usage"
+      ]
+    }
+  ]
+}

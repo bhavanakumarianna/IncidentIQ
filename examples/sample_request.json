@@ -1,0 +1,5 @@
+{
+  "service": "payments-api",
+  "description": "Payment requests started failing about 10 minutes after peak traffic began.",
+  "logs": "2026-11-30T14:02:11Z INFO  payments-api request POST /pay 200 112ms\n2026-11-30T14:09:47Z WARN  HikariPool-1 - Pool stats (total=30, active=30, idle=0, waiting=142)\n2026-11-30T14:09:52Z ERROR HikariPool-1 - Connection is not available, request timed out after 30000ms\n2026-11-30T14:09:52Z ERROR payments-api request POST /pay 500 30004ms\n2026-11-30T14:09:58Z WARN  slow query 27811ms: SELECT * FROM transactions WHERE merchant_id = $1 ORDER BY created_at\n2026-11-30T14:10:03Z ERROR HikariPool-1 - Connection is not available, request timed out after 30001ms\n2026-11-30T14:10:03Z ERROR payments-api request POST /pay 500 30002ms"
+}

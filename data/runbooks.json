@@ -1,0 +1,105 @@
+{
+  "_about": "One runbook per incident category. The agent's suggest_runbook tool returns the runbook for the category it believes matches the new incident. Keys must match the 'category' values in incidents.json.",
+  "runbooks": {
+    "db_connection_pool_exhaustion": {
+      "title": "Database connection pool exhaustion",
+      "steps": [
+        "Check pool metrics (active, idle, waiting) to confirm the pool is saturated",
+        "Look for slow queries or long transactions holding connections",
+        "Check for connection leaks: sessions not closed on error paths",
+        "If safe for the database, temporarily raise the pool size",
+        "Restart affected instances to release leaked connections after deploying a fix"
+      ]
+    },
+    "memory_leak_oom": {
+      "title": "Memory leak / out-of-memory crashes",
+      "steps": [
+        "Confirm OOMKilled (exit code 137) or OutOfMemoryError in logs",
+        "Compare memory graphs before and after the last deploy",
+        "Capture a heap dump or memory profile from a running instance",
+        "Look for unbounded caches, collections, or listeners",
+        "Roll back the last change if it correlates, then fix and redeploy"
+      ]
+    },
+    "disk_full": {
+      "title": "Disk full",
+      "steps": [
+        "Identify the full mount with df -h and the largest directories with du",
+        "Free space safely (old logs, temp files) to restore service",
+        "Check log rotation and retention settings",
+        "For databases, check WAL/replication slots and binlogs",
+        "Expand the volume if needed and add a disk usage alert"
+      ]
+    },
+    "tls_cert_expired": {
+      "title": "Expired or invalid TLS certificate",
+      "steps": [
+        "Check the certificate expiry date with openssl s_client",
+        "Renew and deploy the certificate",
+        "Check the CA bundle in the container image for outdated certificates",
+        "Fix the automatic renewal process",
+        "Add an alert for certificates expiring within 14 days"
+      ]
+    },
+    "dns_resolution_failure": {
+      "title": "DNS resolution failures",
+      "steps": [
+        "Reproduce with nslookup or dig from an affected host or pod",
+        "Check DNS server health (e.g. CoreDNS pods, CPU throttling)",
+        "Check recent DNS or network configuration changes",
+        "Scale or restart DNS servers if overloaded",
+        "Consider a node-local DNS cache"
+      ]
+    },
+    "bad_deploy_config": {
+      "title": "Bad deploy or configuration change",
+      "steps": [
+        "Check what was deployed or changed right before the incident",
+        "Roll back the release or config change",
+        "Compare configuration between environments for missing or wrong values",
+        "Fix the configuration and redeploy",
+        "Add config validation to the deploy pipeline"
+      ]
+    },
+    "upstream_rate_limit": {
+      "title": "Upstream rate limiting (HTTP 429)",
+      "steps": [
+        "Confirm 429 responses and read any Retry-After headers",
+        "Check for retry storms: retries without backoff",
+        "Add exponential backoff with jitter and respect Retry-After",
+        "Separate batch and live traffic quotas",
+        "Cache responses where possible and request a higher limit if needed"
+      ]
+    },
+    "slow_query_missing_index": {
+      "title": "Slow queries / missing index",
+      "steps": [
+        "Find the slowest queries in slow query logs or pg_stat_statements",
+        "Run EXPLAIN ANALYZE to check for sequential scans",
+        "Create the missing index concurrently to avoid locking",
+        "Check that query changes (e.g. functions on columns) still use indexes",
+        "Add slow query alerts"
+      ]
+    },
+    "kafka_consumer_lag": {
+      "title": "Kafka consumer lag",
+      "steps": [
+        "Check lag per partition to see if it is global or one partition",
+        "Look for rebalances or max.poll.interval.ms exceeded warnings",
+        "Look for poison messages that fail repeatedly at the same offset",
+        "Reduce batch size or speed up processing; scale consumers up to partition count",
+        "Add a dead-letter topic and a lag alert"
+      ]
+    },
+    "cache_stampede": {
+      "title": "Cache stampede / cache eviction",
+      "steps": [
+        "Check cache hit rate, evicted keys, and memory usage",
+        "Check whether the cache was recently flushed or restarted",
+        "Add request coalescing so only one caller rebuilds a key",
+        "Add TTL jitter and TTLs on large keys",
+        "Increase cache memory or pre-warm before maintenance"
+      ]
+    }
+  }
+}

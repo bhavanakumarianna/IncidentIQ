@@ -1,0 +1,5 @@
+# Extra dependencies needed only to run the test suite.
+-r requirements.txt
+
+pytest==9.2.0   # Test runner
+httpx==0.29.0   # Used by FastAPI's TestClient
